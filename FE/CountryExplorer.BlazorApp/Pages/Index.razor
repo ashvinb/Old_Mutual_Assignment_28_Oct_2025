@@ -1,0 +1,77 @@
+﻿@page "/"
+@using CountryExplorer.BlazorApp.Services
+@using CountryExplorer.BlazorApp.Models
+@inject CountryApiService CountryService
+@inject NavigationManager Navigation
+
+<PageTitle>Country Explorer</PageTitle>
+
+<div class="container">
+    <h1 class="text-center my-4">Country Explorer</h1>
+    
+    @if (isLoading)
+    {
+        <div class="text-center">
+            <div class="spinner-border" role="status">
+                <span class="visually-hidden">Loading...</span>
+            </div>
+            <p>Loading countries...</p>
+        </div>
+    }
+    else if (errorMessage != null)
+    {
+        <div class="alert alert-danger" role="alert">
+            @errorMessage
+        </div>
+    }
+    else
+    {
+        <div class="country-grid">
+            @foreach (var country in countries)
+            {
+                <div class="country-card" @onclick="() => NavigateToDetails(country.Name)">
+                    <div class="flag-container">
+                        <img src="@country.Flag" alt="@country.Name flag" class="flag-img" />
+                    </div>
+                    <div class="country-name">@country.Name</div>
+                </div>
+            }
+        </div>
+        
+        @if (countries.Count == 0)
+        {
+            <div class="alert alert-info text-center" role="alert">
+                No countries found.
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private List<CountryDto> countries = new();
+    private bool isLoading = true;
+    private string? errorMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            isLoading = true;
+            countries = await CountryService.GetAllCountriesAsync();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = "Failed to load countries. Please try again later.";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private void NavigateToDetails(string countryName)
+    {
+        Navigation.NavigateTo($"/country/{Uri.EscapeDataString(countryName)}");
+    }
+}
+

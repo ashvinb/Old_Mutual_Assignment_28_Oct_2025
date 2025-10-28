@@ -1,0 +1,101 @@
+@page "/country/{CountryName}"
+@using CountryExplorer.BlazorApp.Services
+@using CountryExplorer.BlazorApp.Models
+@inject CountryApiService CountryService
+@inject NavigationManager Navigation
+
+<PageTitle>@CountryName - Country Explorer</PageTitle>
+
+<div class="container">
+    <div class="my-4">
+        <button class="btn btn-primary" @onclick="NavigateHome">
+            ← Back to All Countries
+        </button>
+    </div>
+
+    @if (isLoading)
+    {
+        <div class="text-center">
+            <div class="spinner-border" role="status">
+                <span class="visually-hidden">Loading...</span>
+            </div>
+            <p>Loading country details...</p>
+        </div>
+    }
+    else if (errorMessage != null)
+    {
+        <div class="alert alert-danger" role="alert">
+            @errorMessage
+        </div>
+    }
+    else if (country != null)
+    {
+        <div class="country-details-card">
+            <div class="row">
+                <div class="col-md-4 text-center">
+                    <img src="@country.Flag" alt="@country.Name flag" class="detail-flag-img" />
+                </div>
+                <div class="col-md-8">
+                    <h1 class="mb-4">@country.Name</h1>
+                    <div class="detail-info">
+                        <div class="detail-row">
+                            <strong>Population:</strong>
+                            <span>@country.Population.ToString("N0")</span>
+                        </div>
+                        <div class="detail-row">
+                            <strong>Capital:</strong>
+                            <span>@country.Capital</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter]
+    public string CountryName { get; set; } = string.Empty;
+
+    private CountryDetailsDto? country;
+    private bool isLoading = true;
+    private string? errorMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadCountryDetails();
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await LoadCountryDetails();
+    }
+
+    private async Task LoadCountryDetails()
+    {
+        try
+        {
+            isLoading = true;
+            errorMessage = null;
+            country = await CountryService.GetCountryByNameAsync(CountryName);
+            
+            if (country == null)
+            {
+                errorMessage = $"Country '{CountryName}' not found.";
+            }
+        }
+        catch
+        {
+            errorMessage = "Failed to load country details. Please try again later.";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private void NavigateHome()
+    {
+        Navigation.NavigateTo("/");
+    }
+}

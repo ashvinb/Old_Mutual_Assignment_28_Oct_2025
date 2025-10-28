@@ -1,0 +1,326 @@
+﻿trigger:
+  branches:
+    include:
+    - main
+    - master
+    - develop
+  paths:
+    exclude:
+    - '*.md'
+    - 'docs/**'
+
+pool:
+  vmImage: 'windows-latest'
+
+variables:
+  buildConfiguration: 'Release'
+  dotnetSdkVersion: '8.x'
+  majorVersion: '1'
+  minorVersion: '0'
+  patchVersion: $[counter(variables['minorVersion'], 0)]
+  buildVersion: '$(majorVersion).$(minorVersion).$(patchVersion)'
+
+stages:
+# ============================================================================
+# STAGE 1: BUILD & UNIT TESTS
+# ============================================================================
+- stage: Build
+  displayName: 'Build & Unit Tests'
+  jobs:
+  - job: BuildAndUnitTest
+    displayName: 'Build Solution and Run Unit Tests'
+    steps:
+    - checkout: self
+      fetchDepth: 0
+      clean: true
+
+    - task: UseDotNet@2
+      displayName: 'Install .NET SDK $(dotnetSdkVersion)'
+      inputs:
+        packageType: 'sdk'
+        version: '$(dotnetSdkVersion)'
+        installationPath: $(Agent.ToolsDirectory)/dotnet
+
+    - task: DotNetCoreCLI@2
+      displayName: 'Restore NuGet Packages'
+      inputs:
+        command: 'restore'
+        projects: '**/*.csproj'
+        feedsToUse: 'select'
+
+    - task: DotNetCoreCLI@2
+      displayName: 'Build Solution'
+      inputs:
+        command: 'build'
+        projects: 'CountryExplorer.sln'
+        arguments: '--configuration $(buildConfiguration) --no-restore /p:Version=$(buildVersion)'
+
+    - task: DotNetCoreCLI@2
+      displayName: 'Run Unit Tests'
+      inputs:
+        command: 'test'
+        projects: '**/CountryExplorer.UnitTests.csproj'
+        arguments: '--configuration $(buildConfiguration) --no-build --logger trx --collect:"XPlat Code Coverage" --results-directory $(Agent.TempDirectory)/TestResults/Unit'
+        publishTestResults: true
+      continueOnError: false
+
+    - task: PublishCodeCoverageResults@2
+      displayName: 'Publish Unit Test Code Coverage'
+      inputs:
+        summaryFileLocation: '$(Agent.TempDirectory)/TestResults/Unit/**/coverage.cobertura.xml'
+        codecoverageTool: 'Cobertura'
+        failIfCoverageEmpty: false
+
+    - task: PublishTestResults@2
+      displayName: 'Publish Unit Test Results'
+      inputs:
+        testResultsFormat: 'VSTest'
+        testResultsFiles: '$(Agent.TempDirectory)/TestResults/Unit/**/*.trx'
+        testRunTitle: 'Unit Tests'
+        failTaskOnFailedTests: true
+
+# ============================================================================
+# STAGE 2: INTEGRATION TESTS
+# ============================================================================
+- stage: IntegrationTests
+  displayName: 'Integration Tests'
+  dependsOn: Build
+  condition: succeeded()
+  jobs:
+  - job: IntegrationTest
+    displayName: 'Run Integration Tests'
+    steps:
+    - checkout: self
+      clean: true
+
+    - task: UseDotNet@2
+      displayName: 'Install .NET SDK $(dotnetSdkVersion)'
+      inputs:
+        packageType: 'sdk'
+        version: '$(dotnetSdkVersion)'
+        installationPath: $(Agent.ToolsDirectory)/dotnet
+
+    - task: DotNetCoreCLI@2
+      displayName: 'Restore Dependencies'
+      inputs:
+        command: 'restore'
+        projects: '**/*.csproj'
+
+    - task: DotNetCoreCLI@2
+      displayName: 'Build Solution for Integration Tests'
+      inputs:
+        command: 'build'
+        projects: 'CountryExplorer.sln'
+        arguments: '--configuration $(buildConfiguration) --no-restore'
+
+    - task: DotNetCoreCLI@2
+      displayName: 'Run Integration Tests'
+      inputs:
+        command: 'test'
+        projects: '**/CountryExplorer.IntegrationTests.csproj'
+        arguments: '--configuration $(buildConfiguration) --no-build --logger trx --collect:"XPlat Code Coverage" --results-directory $(Agent.TempDirectory)/TestResults/Integration'
+        publishTestResults: true
+      continueOnError: false
+
+    - task: PublishCodeCoverageResults@2
+      displayName: 'Publish Integration Test Code Coverage'
+      inputs:
+        summaryFileLocation: '$(Agent.TempDirectory)/TestResults/Integration/**/coverage.cobertura.xml'
+        codecoverageTool: 'Cobertura'
+        failIfCoverageEmpty: false
+
+    - task: PublishTestResults@2
+      displayName: 'Publish Integration Test Results'
+      inputs:
+        testResultsFormat: 'VSTest'
+        testResultsFiles: '$(Agent.TempDirectory)/TestResults/Integration/**/*.trx'
+        testRunTitle: 'Integration Tests'
+        failTaskOnFailedTests: true
+
+# ============================================================================
+# STAGE 3: E2E TESTS
+# ============================================================================
+- stage: E2ETests
+  displayName: 'End-to-End Tests'
+  dependsOn: IntegrationTests
+  condition: succeeded()
+  jobs:
+  - job: E2ETest
+    displayName: 'Run E2E Tests'
+    timeoutInMinutes: 30
+    steps:
+    - checkout: self
+      clean: true
+
+    - task: UseDotNet@2
+      displayName: 'Install .NET SDK $(dotnetSdkVersion)'
+      inputs:
+        packageType: 'sdk'
+        version: '$(dotnetSdkVersion)'
+        installationPath: $(Agent.ToolsDirectory)/dotnet
+
+    - task: DotNetCoreCLI@2
+      displayName: 'Restore Dependencies'
+      inputs:
+        command: 'restore'
+        projects: '**/*.csproj'
+
+    - task: DotNetCoreCLI@2
+      displayName: 'Build Solution for E2E Tests'
+      inputs:
+        command: 'build'
+        projects: 'CountryExplorer.sln'
+        arguments: '--configuration $(buildConfiguration) --no-restore'
+
+    - task: PowerShell@2
+      displayName: 'Install Playwright Browsers'
+      inputs:
+        targetType: 'inline'
+        script: |
+          $playwrightPath = "$(Build.SourcesDirectory)\tests\CountryExplorer.E2ETests\bin\$(buildConfiguration)\net8.0\playwright.ps1"
+          if (Test-Path $playwrightPath) {
+            Write-Host "Installing Playwright browsers..."
+            & powershell $playwrightPath install --with-deps
+          } else {
+            Write-Host "Playwright script not found at: $playwrightPath"
+            exit 1
+          }
+
+    - task: PowerShell@2
+      displayName: 'Run E2E Tests'
+      inputs:
+        targetType: 'filePath'
+        filePath: '$(Build.SourcesDirectory)\scripts\run-e2e-tests.ps1'
+        arguments: '-Configuration $(buildConfiguration) -ApiPort 5001 -BlazorPort 7134'
+        workingDirectory: '$(Build.SourcesDirectory)'
+      continueOnError: false
+
+    - task: PublishTestResults@2
+      displayName: 'Publish E2E Test Results'
+      condition: always()
+      inputs:
+        testResultsFormat: 'VSTest'
+        testResultsFiles: '$(Build.SourcesDirectory)/TestResults/**/*.trx'
+        testRunTitle: 'E2E Tests'
+        failTaskOnFailedTests: true
+
+    - task: PublishBuildArtifacts@1
+      displayName: 'Publish E2E Test Logs (on failure)'
+      condition: failed()
+      inputs:
+        PathtoPublish: '$(Build.SourcesDirectory)'
+        ArtifactName: 'e2e-logs'
+        publishLocation: 'Container'
+
+# ============================================================================
+# STAGE 4: PACKAGE & PUBLISH ARTIFACTS
+# ============================================================================
+- stage: Package
+  displayName: 'Package & Publish Artifacts'
+  dependsOn: E2ETests
+  condition: succeeded()
+  jobs:
+  - job: PackageArtifacts
+    displayName: 'Create Deployment Packages'
+    steps:
+    - checkout: self
+      clean: true
+
+    - task: UseDotNet@2
+      displayName: 'Install .NET SDK $(dotnetSdkVersion)'
+      inputs:
+        packageType: 'sdk'
+        version: '$(dotnetSdkVersion)'
+        installationPath: $(Agent.ToolsDirectory)/dotnet
+
+    - task: DotNetCoreCLI@2
+      displayName: 'Restore Dependencies'
+      inputs:
+        command: 'restore'
+        projects: '**/*.csproj'
+
+    - task: DotNetCoreCLI@2
+      displayName: 'Build Solution for Production'
+      inputs:
+        command: 'build'
+        projects: 'CountryExplorer.sln'
+        arguments: '--configuration $(buildConfiguration) --no-restore /p:Version=$(buildVersion)'
+
+    - task: DotNetCoreCLI@2
+      displayName: 'Publish API'
+      inputs:
+        command: 'publish'
+        publishWebProjects: false
+        projects: '**/CountryExplorer.API.csproj'
+        arguments: '--configuration $(buildConfiguration) --output $(Build.ArtifactStagingDirectory)/api --no-build /p:Version=$(buildVersion)'
+        zipAfterPublish: true
+        modifyOutputPath: false
+
+    - task: DotNetCoreCLI@2
+      displayName: 'Publish Blazor App'
+      inputs:
+        command: 'publish'
+        publishWebProjects: false
+        projects: '**/CountryExplorer.BlazorApp.csproj'
+        arguments: '--configuration $(buildConfiguration) --output $(Build.ArtifactStagingDirectory)/blazor --no-build /p:Version=$(buildVersion)'
+        zipAfterPublish: true
+        modifyOutputPath: false
+
+    - task: CopyFiles@2
+      displayName: 'Copy Docker Files'
+      inputs:
+        SourceFolder: '$(Build.SourcesDirectory)/docker'
+        Contents: |
+          **/*.Dockerfile
+          **/*docker-compose.yml
+        TargetFolder: '$(Build.ArtifactStagingDirectory)/docker'
+        flattenFolders: false
+
+    - task: CopyFiles@2
+      displayName: 'Copy Deployment Scripts'
+      inputs:
+        SourceFolder: '$(Build.SourcesDirectory)/scripts'
+        Contents: '**/*.ps1'
+        TargetFolder: '$(Build.ArtifactStagingDirectory)/scripts'
+        flattenFolders: false
+
+    - task: PublishBuildArtifacts@1
+      displayName: 'Publish API Artifact'
+      inputs:
+        PathtoPublish: '$(Build.ArtifactStagingDirectory)/api'
+        ArtifactName: 'api-$(buildVersion)'
+        publishLocation: 'Container'
+
+    - task: PublishBuildArtifacts@1
+      displayName: 'Publish Blazor Artifact'
+      inputs:
+        PathtoPublish: '$(Build.ArtifactStagingDirectory)/blazor'
+        ArtifactName: 'blazor-$(buildVersion)'
+        publishLocation: 'Container'
+
+    - task: PublishBuildArtifacts@1
+      displayName: 'Publish Docker Artifact'
+      inputs:
+        PathtoPublish: '$(Build.ArtifactStagingDirectory)/docker'
+        ArtifactName: 'docker-$(buildVersion)'
+        publishLocation: 'Container'
+
+    - task: PublishBuildArtifacts@1
+      displayName: 'Publish Scripts Artifact'
+      inputs:
+        PathtoPublish: '$(Build.ArtifactStagingDirectory)/scripts'
+        ArtifactName: 'scripts-$(buildVersion)'
+        publishLocation: 'Container'
+
+    - task: PowerShell@2
+      displayName: 'Build Summary'
+      condition: succeeded()
+      inputs:
+        targetType: 'inline'
+        script: |
+          Write-Host "========================================" -ForegroundColor Cyan
+          Write-Host "Build Version: $(buildVersion)" -ForegroundColor Green
+          Write-Host "Build Number: $(Build.BuildNumber)" -ForegroundColor Green
+          Write-Host "Branch: $(Build.SourceBranch)" -ForegroundColor Green
+          Write-Host "Artifacts ready for deployment!" -ForegroundColor Green
+          Write-Host "========================================" -ForegroundColor Cyan

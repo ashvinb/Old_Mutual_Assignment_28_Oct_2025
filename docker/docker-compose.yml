@@ -1,0 +1,68 @@
+version: '3.8'
+
+services:
+  # SQL Server Database
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: countryexplorer-db
+    environment:
+      - ACCEPT_EULA=Y
+      - SA_PASSWORD=YourStrong@Passw0rd
+      - MSSQL_PID=Developer
+    ports:
+      - "1433:1433"
+    volumes:
+      - sqlserver_data:/var/opt/mssql
+    networks:
+      - countryexplorer-network
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P YourStrong@Passw0rd -Q 'SELECT 1' || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+
+  # Country Explorer API
+  api:
+    build:
+      context: ..
+      dockerfile: docker/api.Dockerfile
+    container_name: countryexplorer-api
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_URLS=http://+:8080
+      - ConnectionStrings__DefaultConnection=Server=sqlserver;Database=CountryExplorerDb;User Id=sa;Password=YourStrong@Passw0rd;TrustServerCertificate=True;MultipleActiveResultSets=true
+    ports:
+      - "5000:8080"
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    networks:
+      - countryexplorer-network
+    restart: unless-stopped
+
+  # Country Explorer Blazor App
+  blazor:
+    build:
+      context: ..
+      dockerfile: docker/blazor.Dockerfile
+    container_name: countryexplorer-blazor
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_URLS=http://+:8080
+      - ApiBaseUrl=http://api:8080
+    ports:
+      - "7134:8080"
+    depends_on:
+      - api
+    networks:
+      - countryexplorer-network
+    restart: unless-stopped
+
+networks:
+  countryexplorer-network:
+    driver: bridge
+
+volumes:
+  sqlserver_data:
+    driver: local
